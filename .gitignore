@@ -24,3 +24,10 @@
 # typescript
 next-env.d.ts
 *.tsbuildinfo
+
+# python tests
+__pycache__/
+.pytest_cache/
+/tests/artifacts/
+/tests/supabase/.temp/
+/tests/supabase/.branches/

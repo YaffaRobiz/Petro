@@ -3,98 +3,61 @@ Fuel log tests: add, verify stats, edit, delete.
 Depends on the test_vehicle fixture which handles [TEST] vehicle lifecycle.
 """
 from playwright.sync_api import expect
-from conftest import TEST_PLATE, TEST_FUEL
 
-
-def go_to_fuel_page(page, base_url):
-    page.goto(f"{base_url}/vehicles/{TEST_PLATE}/fuel")
-    page.wait_for_load_state("networkidle")
-
-
-def add_test_fill_up(page, base_url, odometer=None):
-    go_to_fuel_page(page, base_url)
-    page.get_by_role("button", name="+ Add Fill-Up").click()
-    page.fill('input[name="odometer"]', odometer or TEST_FUEL["odometer"])
-    page.fill('input[name="liters"]', TEST_FUEL["liters"])
-    page.fill('input[name="cost"]', TEST_FUEL["cost"])
-    page.get_by_role("button", name="Save Fill-Up").click()
-    page.wait_for_load_state("networkidle")
+from helpers import TEST_FUEL, add_fill_up, fuel_row, stat_value
 
 
 def test_add_fill_up_appears_in_table(auth_page, base_url, test_vehicle):
     """A new fill-up entry appears in the fuel log table."""
-    add_test_fill_up(auth_page, base_url)
+    add_fill_up(auth_page, base_url)
 
-    expect(auth_page.get_by_text(f"{TEST_FUEL['liters']} L")).to_be_visible()
-    expect(auth_page.get_by_text(f"€{float(TEST_FUEL['cost']):.2f}")).to_be_visible()
+    row = fuel_row(auth_page, TEST_FUEL["odometer"])
+    expect(row).to_contain_text(f"{TEST_FUEL['liters']} L")
+    expect(row).to_contain_text(f"€{TEST_FUEL['cost']}")
 
 
-def test_fuel_stats_update_after_add(auth_page, base_url, test_vehicle):
-    """Stats row shows correct fill-up count and total cost after adding."""
-    add_test_fill_up(auth_page, base_url)
+def test_fill_up_count_updates_after_add(auth_page, base_url, test_vehicle):
+    """The Fill-Ups card counts the entries."""
+    add_fill_up(auth_page, base_url)
+    expect(stat_value(auth_page, "Fill-Ups")).to_have_text("1")
 
-    # Fill-ups stat card should show 1
-    expect(auth_page.get_by_text("1").first).to_be_visible()
-    # Total cost card
-    expect(auth_page.get_by_text(f"€{float(TEST_FUEL['cost']):.2f}")).to_be_visible()
+    add_fill_up(auth_page, base_url, odometer="52000")
+    expect(stat_value(auth_page, "Fill-Ups")).to_have_text("2")
 
 
 def test_cost_per_liter_calculated(auth_page, base_url, test_vehicle):
-    """The €/L column is automatically calculated (cost ÷ liters)."""
-    add_test_fill_up(auth_page, base_url)
+    """The €/L column is cost ÷ liters: 68.00 / 42.50 = 1.600."""
+    add_fill_up(auth_page, base_url)
 
-    expected_cpl = float(TEST_FUEL["cost"]) / float(TEST_FUEL["liters"])
-    expect(auth_page.get_by_text(f"€{expected_cpl:.3f}")).to_be_visible()
+    expect(fuel_row(auth_page, TEST_FUEL["odometer"])).to_contain_text("€1.600")
 
 
 def test_edit_fill_up(auth_page, base_url, test_vehicle):
     """Editing a fill-up updates the row with new values."""
-    add_test_fill_up(auth_page, base_url)
+    add_fill_up(auth_page, base_url)
 
-    # Open edit mode
-    auth_page.get_by_label("Edit").first.click()
+    auth_page.get_by_role("button", name="Edit").click()
+    auth_page.fill('input[name="cost"]', "75.00")
+    auth_page.get_by_role("button", name="Save", exact=True).click()
 
-    # Change cost
-    cost_input = auth_page.locator('input[name="cost"]').first
-    cost_input.fill("75.00")
-
-    auth_page.get_by_role("button", name="Save").first.click()
-    auth_page.wait_for_load_state("networkidle")
-
-    expect(auth_page.get_by_text("€75.00")).to_be_visible()
+    expect(fuel_row(auth_page, TEST_FUEL["odometer"])).to_contain_text("€75.00")
 
 
 def test_km_per_liter_calculated_with_two_fill_ups(auth_page, base_url, test_vehicle):
-    """With two fill-ups, the second shows a km/L value based on odometer diff."""
-    # First fill-up at odometer 51000
-    add_test_fill_up(auth_page, base_url, odometer="51000")
+    """The second fill-up shows km/L from the odometer difference: 1000 / 40 = 25.0."""
+    add_fill_up(auth_page, base_url, odometer="51000")
+    add_fill_up(auth_page, base_url, odometer="52000", liters="40.00", cost="64.00")
 
-    # Second fill-up at 52000 km with 40 liters → km/L = (52000-51000)/40 = 25.0
-    go_to_fuel_page(auth_page, base_url)
-    auth_page.get_by_role("button", name="+ Add Fill-Up").click()
-    auth_page.fill('input[name="odometer"]', "52000")
-    auth_page.fill('input[name="liters"]', "40.00")
-    auth_page.fill('input[name="cost"]', "64.00")
-    auth_page.get_by_role("button", name="Save Fill-Up").click()
-    auth_page.wait_for_load_state("networkidle")
-
-    # The second fill-up (odometer 52000) should show 25.0 in the km/L column
-    expect(auth_page.get_by_text("25.0")).to_be_visible()
-    # Avg Efficiency stat card should also show a value (not —)
-    expect(auth_page.get_by_text("km/L")).to_be_visible()
+    expect(fuel_row(auth_page, "52000").get_by_role("cell", name="25.0", exact=True)).to_be_visible()
+    expect(stat_value(auth_page, "Avg km/L")).to_have_text("25.0")
 
 
 def test_delete_fill_up(auth_page, base_url, test_vehicle):
     """Deleting a fill-up removes it from the table."""
-    add_test_fill_up(auth_page, base_url)
+    add_fill_up(auth_page, base_url)
+    expect(fuel_row(auth_page, TEST_FUEL["odometer"])).to_be_visible()
 
-    # Confirm the row exists
-    expect(auth_page.get_by_text(f"{TEST_FUEL['liters']} L")).to_be_visible()
+    auth_page.get_by_role("button", name="Delete").click()
+    auth_page.get_by_role("button", name="Yes").click()
 
-    # Delete
-    auth_page.get_by_label("Delete").first.click()
-    auth_page.get_by_role("button", name="Yes").first.click()
-    auth_page.wait_for_load_state("networkidle")
-
-    # Row should be gone
-    expect(auth_page.get_by_text(f"{TEST_FUEL['liters']} L")).not_to_be_visible()
+    expect(auth_page.get_by_text("No fill-ups logged yet")).to_be_visible()
