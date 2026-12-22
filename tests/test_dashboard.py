@@ -1,76 +1,63 @@
 """
-Dashboard tests: metric cards for the redesigned dashboard.
+Dashboard tests: the cards show what was logged for the vehicle.
 """
 from playwright.sync_api import expect
-from conftest import TEST_PLATE, TEST_VEHICLE, TEST_FUEL, TEST_MAINTENANCE
+
+from helpers import (
+    TEST_FUEL,
+    add_fill_up,
+    add_planned_service,
+    open_dashboard,
+    service_title,
+    stat_card,
+    stat_value,
+)
 
 
 def test_dashboard_loads(auth_page, base_url, test_vehicle):
-    """Dashboard page loads and shows the key metric card labels."""
-    auth_page.goto(f"{base_url}/")
-    expect(auth_page.get_by_text("Dashboard")).to_be_visible()
-    expect(auth_page.get_by_text("Monthly Spent")).to_be_visible()
-    expect(auth_page.get_by_text("Odometer")).to_be_visible()
-    expect(auth_page.get_by_text("Maintenance")).to_be_visible()
+    """Dashboard shows its four cards and the vehicle's starting odometer."""
+    open_dashboard(auth_page, base_url)
+
+    expect(auth_page.get_by_role("heading", name="Dashboard")).to_be_visible()
+    for label in ("Monthly Spent", "Odometer", "Fuel Consumption", "Maintenance"):
+        expect(auth_page.locator(f'p:text-is("{label}")')).to_be_visible()
+    expect(stat_card(auth_page, "Odometer")).to_contain_text("50,000")
 
 
 def test_dashboard_shows_fuel_consumption_after_two_fills(auth_page, base_url, test_vehicle):
-    """Fuel Consumption card shows L/100km after two fill-ups."""
-    # First fill-up
-    auth_page.goto(f"{base_url}/vehicles/{TEST_PLATE}/fuel")
-    auth_page.get_by_role("button", name="+ Add Fill-Up").click()
-    auth_page.fill('input[name="odometer"]', "51000")
-    auth_page.fill('input[name="liters"]', "42.50")
-    auth_page.fill('input[name="cost"]', "68.00")
-    auth_page.get_by_role("button", name="Save Fill-Up").click()
-    auth_page.wait_for_load_state("networkidle")
+    """1,000 km on 40 L is 25.0 km/L, or 4.0 L/100km after switching units."""
+    add_fill_up(auth_page, base_url, odometer="51000")
+    add_fill_up(auth_page, base_url, odometer="52000", liters="40.00", cost="64.00")
 
-    # Second fill-up (needed to compute L/100km)
-    auth_page.goto(f"{base_url}/vehicles/{TEST_PLATE}/fuel")
-    auth_page.get_by_role("button", name="+ Add Fill-Up").click()
-    auth_page.fill('input[name="odometer"]', "52000")
-    auth_page.fill('input[name="liters"]', "40.00")
-    auth_page.fill('input[name="cost"]', "64.00")
-    auth_page.get_by_role("button", name="Save Fill-Up").click()
-    auth_page.wait_for_load_state("networkidle")
+    open_dashboard(auth_page, base_url)
+    expect(stat_value(auth_page, "Last fill-up")).to_have_text("25.0")
 
-    auth_page.goto(f"{base_url}/")
-    expect(auth_page.get_by_text("Fuel Consumption")).to_be_visible()
-    expect(auth_page.get_by_text("L/100km").first).to_be_visible()
+    auth_page.get_by_role("button", name="L/100km").click()
+    expect(stat_value(auth_page, "Last fill-up")).to_have_text("4.0")
 
 
-def test_dashboard_last_fillup_shows_after_add(auth_page, base_url, test_vehicle):
-    """Last Fill-Up card shows cost and liters after adding a fill-up."""
-    auth_page.goto(f"{base_url}/vehicles/{TEST_PLATE}/fuel")
-    auth_page.get_by_role("button", name="+ Add Fill-Up").click()
-    auth_page.fill('input[name="odometer"]', TEST_FUEL["odometer"])
-    auth_page.fill('input[name="liters"]', TEST_FUEL["liters"])
-    auth_page.fill('input[name="cost"]', TEST_FUEL["cost"])
-    auth_page.get_by_role("button", name="Save Fill-Up").click()
-    auth_page.wait_for_load_state("networkidle")
+def test_dashboard_updates_after_fill_up(auth_page, base_url, test_vehicle):
+    """A fill-up raises the monthly spending and the odometer."""
+    add_fill_up(auth_page, base_url)
 
-    auth_page.goto(f"{base_url}/")
-    expect(auth_page.get_by_text("Last Fill-Up")).to_be_visible()
-    expect(auth_page.get_by_text(f"€{float(TEST_FUEL['cost']):.2f}")).to_be_visible()
+    open_dashboard(auth_page, base_url)
+    expect(auth_page.get_by_text(f"€{TEST_FUEL['cost']}", exact=True).first).to_be_visible()
+    expect(stat_card(auth_page, "Odometer")).to_contain_text("51,000")
 
 
-def test_dashboard_maintenance_shows_after_service(auth_page, base_url, test_vehicle):
-    """Maintenance card shows the service type after adding one."""
-    auth_page.goto(f"{base_url}/vehicles/{TEST_PLATE}/maintenance")
-    auth_page.get_by_role("button", name="+ Add Service").click()
-    auth_page.fill('input[name="odometer"]', TEST_MAINTENANCE["odometer"])
-    auth_page.select_option('select[name="service_type"]', TEST_MAINTENANCE["service_type"])
-    auth_page.fill('input[name="cost"]', TEST_MAINTENANCE["cost"])
-    auth_page.fill('textarea[name="notes"]', TEST_MAINTENANCE["notes"])
-    auth_page.get_by_role("button", name="Save Service").click()
-    auth_page.wait_for_load_state("networkidle")
+def test_dashboard_shows_planned_service(auth_page, base_url, test_vehicle):
+    """Maintenance card lists a planned service and how far away it is."""
+    add_planned_service(auth_page, base_url)
 
-    auth_page.goto(f"{base_url}/")
-    expect(auth_page.get_by_text(TEST_MAINTENANCE["service_type"])).to_be_visible()
+    open_dashboard(auth_page, base_url)
+    expect(service_title(auth_page)).to_be_visible()
+    expect(auth_page.get_by_text("In 5,000 km", exact=True)).to_be_visible()
 
 
-def test_dashboard_new_fillup_button_navigates(auth_page, base_url, test_vehicle):
-    """'+ New fill-up' button in the header navigates to the fuel page."""
-    auth_page.goto(f"{base_url}/")
-    auth_page.get_by_role("link", name="+ New fill-up").click()
-    expect(auth_page).to_have_url(f"{base_url}/vehicles/{TEST_PLATE}/fuel")
+def test_dashboard_new_fillup_button_opens_form(auth_page, base_url, test_vehicle):
+    """'New fill-up' opens the form without leaving the dashboard."""
+    open_dashboard(auth_page, base_url)
+    auth_page.get_by_role("button", name="New fill-up").click()
+
+    expect(auth_page.get_by_role("heading", name="New Fill-Up")).to_be_visible()
+    expect(auth_page).to_have_url(f"{base_url}/")

@@ -32,58 +32,7 @@ npm install
 ### 2. Set up Supabase
 
 1. Create a project at [supabase.com](https://supabase.com)
-2. Go to **SQL Editor** and run the migration below to create the tables and RLS policies:
-
-```sql
--- vehicles
-create table if not exists vehicles (
-  id                uuid primary key default gen_random_uuid(),
-  user_id           uuid not null references auth.users(id) on delete cascade,
-  make              text not null,
-  model             text not null,
-  year              integer not null,
-  fuel_type         text not null default 'Petrol',
-  nickname          text,
-  license_plate     text not null,
-  initial_odometer  integer not null default 0,
-  created_at        timestamptz not null default now(),
-  constraint vehicles_user_license_plate_unique unique (user_id, license_plate)
-);
-alter table vehicles enable row level security;
-create policy "users can manage their own vehicles"
-  on vehicles for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
-
--- fuel_logs
-create table if not exists fuel_logs (
-  id          uuid primary key default gen_random_uuid(),
-  user_id     uuid not null references auth.users(id) on delete cascade,
-  vehicle_id  uuid not null references vehicles(id) on delete cascade,
-  date        date not null,
-  odometer    integer not null,
-  liters      numeric(8,2) not null,
-  cost        numeric(8,2) not null,
-  created_at  timestamptz not null default now()
-);
-alter table fuel_logs enable row level security;
-create policy "users can manage their own fuel logs"
-  on fuel_logs for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
-
--- maintenance_logs
-create table if not exists maintenance_logs (
-  id            uuid primary key default gen_random_uuid(),
-  user_id       uuid not null references auth.users(id) on delete cascade,
-  vehicle_id    uuid not null references vehicles(id) on delete cascade,
-  date          date not null,
-  odometer      integer not null,
-  service_type  text not null,
-  notes         text,
-  cost          numeric(8,2) not null,
-  created_at    timestamptz not null default now()
-);
-alter table maintenance_logs enable row level security;
-create policy "users can manage their own maintenance logs"
-  on maintenance_logs for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
-```
+2. Go to **SQL Editor** and run [`tests/supabase/migrations/20260501000000_initial_schema.sql`](tests/supabase/migrations/20260501000000_initial_schema.sql) to create the tables and RLS policies
 
 ### 3. Configure environment variables
 
@@ -103,6 +52,36 @@ npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
+
+## Tests
+
+28 end-to-end tests cover login, vehicles, fuel logs, maintenance and the dashboard. They use Playwright and Pytest, and run on every push against a throwaway local Supabase, so they never touch real data.
+
+- `tests/test_*.py` describe what should happen
+- `tests/helpers.py` holds the test data and the page actions, so a changed screen is fixed in one place
+- `tests/conftest.py` handles login and creates and deletes a test vehicle around each test
+
+To run them yourself you need Docker, Node and Python. The commands are for macOS, Linux or Git Bash on Windows.
+
+```bash
+# 1. Start a local Supabase and point the app at it
+npx supabase@3.7.0 start --workdir tests
+npx supabase@3.7.0 status --workdir tests -o env   # shows API_URL and ANON_KEY
+export NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
+export NEXT_PUBLIC_SUPABASE_ANON_KEY=<ANON_KEY from above>
+npm run build && npm start
+
+# 2. In a second terminal, install the test tools
+pip install -r tests/requirements.txt
+python -m playwright install chromium
+
+# 3. Sign up once at http://localhost:3000/signup, then run the tests
+export TEST_USER_EMAIL=<email you signed up with>
+export TEST_USER_PASSWORD=<its password>
+pytest tests/ --base-url http://localhost:3000
+```
+
+Add `--headed --slowmo 300` to watch the browser. The test account must not have any vehicles of its own.
 
 ## Deploying to Vercel
 
